@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "Udemy Transcript Extractor",
+  "version": "1.0",
+  "description": "Extract Udemy transcripts and download as text files",
+  "permissions": [
+    "activeTab",  "storage"
+  ],
+  "host_permissions": [
+    "https://www.udemy.com/*"
+  ],
+  "action": {
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.udemy.com/course/*/learn/lecture/*"],
+      "js": ["content.js"]
+    }
+  ]
+}

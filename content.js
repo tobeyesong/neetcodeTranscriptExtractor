@@ -1,158 +1,169 @@
-// content.js - Extracts transcript from Udemy page
+// content.js - Extract transcript from virtualized transcript viewer
 
-function waitForTranscriptContent(maxAttempts = 10) {
-  return new Promise((resolve, reject) => {
-    let attempts = 0;
-    
-    const checkInterval = setInterval(() => {
-      attempts++;
-      
-      const transcriptPanel = document.querySelector('.transcript--transcript-panel--JLceZ');
-      if (!transcriptPanel) {
-        if (attempts >= maxAttempts) {
-          clearInterval(checkInterval);
-          reject(new Error('Transcript panel not found'));
-        }
-        return;
-      }
-      
-      const cues = transcriptPanel.querySelectorAll('[data-purpose="cue-text"]');
-      const hasContent = Array.from(cues).some(cue => {
-        const text = cue.textContent.trim();
-        return text && text !== '...' && text.length > 5;
-      });
-      
-      if (hasContent || attempts >= maxAttempts) {
-        clearInterval(checkInterval);
-        resolve(hasContent);
-      }
-    }, 500);
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function findTranscriptList() {
+  const selectors = [
+    '#transcript-viewer #transcript-list',
+    '#transcript-list',
+    'ul[data-component-type="loaded-transcript"]'
+  ];
+
+  for (const selector of selectors) {
+    const list = document.querySelector(selector);
+    if (list) return list;
+  }
+
+  return null;
+}
+
+function isScrollable(node) {
+  if (!node) return false;
+  return node.scrollHeight > node.clientHeight + 4;
+}
+
+function getScrollContainer(list) {
+  if (isScrollable(list)) return list;
+
+  let current = list.parentElement;
+  for (let i = 0; i < 8 && current; i++) {
+    if (isScrollable(current)) return current;
+    if (current.id === 'transcript-viewer') break;
+    current = current.parentElement;
+  }
+
+  return list;
+}
+
+async function waitForTranscriptContent(maxAttempts = 24) {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const list = findTranscriptList();
+    if (!list) {
+      await sleep(250);
+      continue;
+    }
+
+    const cue = list.querySelector('li[role="option"] [class*="cueText"], li[role="option"] span[dir]');
+    if (cue && cue.textContent.trim()) return true;
+
+    await sleep(250);
+  }
+
+  return false;
+}
+
+function readVisibleCues(list, seenCues) {
+  const rows = list.querySelectorAll('li[role="option"]');
+
+  rows.forEach((row) => {
+    const textNode = row.querySelector('[class*="cueText"], span[dir]');
+    const timeNode = row.querySelector('[class*="timestamp"], span[class*="time"]');
+
+    let text = textNode ? textNode.textContent.trim() : '';
+    const timestamp = timeNode ? timeNode.textContent.trim() : '';
+
+    if (!text) {
+      const full = row.textContent ? row.textContent.trim() : '';
+      text = full.replace(/^\d{1,2}:\d{2}\s*/, '').trim();
+    }
+
+    if (!text || text === '...') return;
+
+    const key = row.id || `${timestamp}|${text}`;
+    if (!seenCues.has(key)) {
+      seenCues.set(key, { timestamp, text });
+    }
   });
 }
 
-function extractTranscript() {
-  const transcriptPanel = document.querySelector('.transcript--transcript-panel--JLceZ');
-  
-  if (!transcriptPanel) {
-    console.log('Transcript panel not found');
-    return '';
-  }
-  
-  const cueContainers = transcriptPanel.querySelectorAll('.transcript--cue-container--Vuwj6');
-  
-  if (cueContainers.length === 0) {
-    console.log('No cue containers found');
-    return '';
-  }
-  
-  const seenTexts = new Set();
-  const transcriptParts = [];
-  
-  cueContainers.forEach(container => {
-    const cueText = container.querySelector('[data-purpose="cue-text"]');
-    if (cueText) {
-      const text = cueText.textContent.trim();
-      if (text && text !== '...' && !seenTexts.has(text)) {
-        seenTexts.add(text);
-        transcriptParts.push(text);
-      }
+async function scrollAndCollectAllCues(list) {
+  const seenCues = new Map();
+  const scroller = getScrollContainer(list);
+
+  const originalTop = scroller.scrollTop;
+  scroller.scrollTop = 0;
+  await sleep(160);
+
+  const maxSteps = 350;
+  let stableRounds = 0;
+  let lastCount = 0;
+
+  for (let step = 0; step < maxSteps; step++) {
+    readVisibleCues(list, seenCues);
+
+    const maxScrollTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    const delta = Math.max(100, Math.floor(scroller.clientHeight * 0.9));
+    const nextTop = Math.min(maxScrollTop, scroller.scrollTop + delta);
+    const reachedEnd = nextTop === scroller.scrollTop;
+
+    scroller.scrollTop = nextTop;
+    await sleep(170);
+
+    if (seenCues.size === lastCount) stableRounds++;
+    else {
+      stableRounds = 0;
+      lastCount = seenCues.size;
     }
-  });
-  
-  console.log('Extracted', transcriptParts.length, 'unique cues');
-  return transcriptParts.join(' ');
+
+    if ((reachedEnd && stableRounds >= 2) || stableRounds >= 6) break;
+  }
+
+  scroller.scrollTop = originalTop;
+  return Array.from(seenCues.values());
+}
+
+async function extractTranscript() {
+  const list = findTranscriptList();
+  if (!list) {
+    console.log('Transcript list not found');
+    return '';
+  }
+
+  const cues = await scrollAndCollectAllCues(list);
+  if (cues.length === 0) {
+    console.log('No transcript cues found');
+    return '';
+  }
+
+  console.log('Extracted', cues.length, 'transcript cues');
+
+  return cues
+    .map((cue) => (cue.timestamp ? `${cue.timestamp} ${cue.text}` : cue.text))
+    .join('\n');
 }
 
 function getVideoTitle() {
-  const titleSelectors = [
-    '.video-viewer--title-overlay--YZQuH',
-    'div[class*="video-viewer--title-overlay"]',
-    'li[aria-current="true"] [data-purpose="item-title"]'
-  ];
-  
-  for (const selector of titleSelectors) {
-    const titleElement = document.querySelector(selector);
-    if (titleElement && titleElement.textContent.trim()) {
-      const title = titleElement.textContent.trim();
-      console.log(`Found title with selector "${selector}":`, title);
-      return title;
-    }
+  const selectors = ['h1', '[data-component-type="video-title"]', 'title'];
+  for (const selector of selectors) {
+    const node = document.querySelector(selector);
+    const text = node ? node.textContent.trim() : '';
+    if (text) return text;
   }
-  
-  return null; // Return null instead of fallback
+  return 'transcript';
 }
 
-// Auto-capture title when page loads or video changes
-function autoCaptureTitle() {
-  const title = getVideoTitle();
-  if (title) {
-    chrome.storage.local.set({ savedVideoTitle: title }, () => {
-      console.log('Auto-captured title:', title);
-    });
-  }
-}
-
-// Run on load
-autoCaptureTitle();
-
-// Also watch for video changes
-const observer = new MutationObserver(() => {
-  autoCaptureTitle();
-});
-observer.observe(document.body, { childList: true, subtree: true });
-
-// Listen for messages from popup
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-  if (request.action === 'extractTranscript') {
-    console.log('Extracting transcript...');
-    
-    waitForTranscriptContent()
-      .then(hasContent => {
-        if (!hasContent) {
-          console.warn('Transcript content may not be fully loaded');
-        }
-        
-        const transcript = extractTranscript();
-        
-        // Try to get title now, or fall back to saved
-        const currentTitle = getVideoTitle();
-        
-        if (currentTitle) {
-          console.log('Transcript length:', transcript.length);
-          console.log('Video title:', currentTitle);
-          
-          sendResponse({
-            transcript: transcript,
-            title: currentTitle,
-            success: transcript.length > 0
-          });
-        } else {
-          // Use saved title from storage
-          chrome.storage.local.get(['savedVideoTitle'], (result) => {
-            const videoTitle = result.savedVideoTitle || 'Untitled Video';
-            
-            console.log('Transcript length:', transcript.length);
-            console.log('Video title (from storage):', videoTitle);
-            
-            sendResponse({
-              transcript: transcript,
-              title: videoTitle,
-              success: transcript.length > 0
-            });
-          });
-        }
-      })
-      .catch(error => {
-        console.error('Error waiting for transcript:', error);
-        sendResponse({
-          transcript: '',
-          title: '',
-          success: false
-        });
+  if (request.action !== 'extractTranscript') return undefined;
+
+  (async () => {
+    try {
+      await waitForTranscriptContent();
+      const transcript = await extractTranscript();
+
+      sendResponse({
+        transcript,
+        title: getVideoTitle(),
+        success: transcript.length > 0
       });
-    
-    return true;
-  }
+    } catch (error) {
+      console.error('Transcript extraction failed:', error);
+      sendResponse({ transcript: '', title: '', success: false });
+    }
+  })();
+
+  return true;
 });
 
-console.log('Udemy transcript extractor content script loaded');
+console.log('Transcript extractor content script loaded');

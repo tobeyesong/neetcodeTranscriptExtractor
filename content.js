@@ -116,16 +116,10 @@ async function scrollAndCollectAllCues(list) {
 
 async function extractTranscript() {
   const list = findTranscriptList();
-  if (!list) {
-    console.log('Transcript list not found');
-    return '';
-  }
+  if (!list) return '';
 
   const cues = await scrollAndCollectAllCues(list);
-  if (cues.length === 0) {
-    console.log('No transcript cues found');
-    return '';
-  }
+  if (cues.length === 0) return '';
 
   console.log('Extracted', cues.length, 'transcript cues');
 
@@ -146,6 +140,9 @@ function getVideoTitle() {
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action !== 'extractTranscript') return undefined;
+
+  // In all_frames mode, only the frame containing transcript should respond.
+  if (!findTranscriptList()) return undefined;
 
   (async () => {
     try {
